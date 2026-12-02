@@ -137,6 +137,9 @@ Number negated                          [ 0 - self ]
 Number abs                              [ self < 0 ifTrue: [self negated] ifFalse: [self] ]
 Number isZero                           [ self = 0 ]
 Number @ y                              { (ks-point self y) }
+Number to: stop                         [ | a | a := Array new: (stop - self + 1 max: 0).  1 to: a size do: [:i | a at: i put: self + i - 1].  a ]	"an Array where Squeak has an Interval"
+Number asCharacter                      [ self ]	"a character is its code (Character class value:)"
+Number asUppercase                      [ (self between: 97 and: 122) ifTrue: [self - 32] ifFalse: [self] ]
 Number to: stop do: aBlock              [ | i | i := self.  [i <= stop] whileTrue: [aBlock value: i.  i := i + 1] ]
 Number to: stop by: step do: aBlock     [ | i | i := self.  step > 0
                                             ifTrue: [[i <= stop] whileTrue: [aBlock value: i.  i := i + step]]
@@ -181,6 +184,10 @@ String indexOf: c                       { (let ((s (if (symbol? self) (symbol->s
 String copyFrom: start to: stop         { (let ((s (if (symbol? self) (symbol->string self) self))) (string-copy s (- start 1) (+ 1 (- stop start)))) }
 String asSymbol                         { (if (symbol? self) self (string->symbol self)) }
 String asString                         { (if (symbol? self) (symbol->string self) self) }
+String class newFrom: aCollection       { (list->string (array->list aCollection)) }
+String , other                          { (concat-strings (if (symbol? self) (symbol->string self) self) (if (symbol? other) (symbol->string other) other)) }
+String asNumber                         { (ks-as-number (if (symbol? self) (symbol->string self) self)) }
+String withBlanksTrimmed                { (let* ((s (if (symbol? self) (symbol->string self) self)) (a 0) (b (string-length s))) (while (and (< a b) (member? (string-at s a) '(32 9 10 13 12))) (set a (+ a 1))) (while (and (< a b) (member? (string-at s (- b 1)) '(32 9 10 13 12))) (set b (- b 1))) (string-copy s a (- b a))) }
 String copyWithout: c                   { (let ((s (if (symbol? self) (symbol->string self) self)) (out ())) (for (i 0 (string-length s)) (or (= c (string-at s i)) (push out (string-at s i)))) (list->string (list-reverse! out))) }
 
 "Arrays, counting from 1"
@@ -189,6 +196,7 @@ Array size                              { (array-length self) }
 Array at: i                             { (if (and (long? i) (< 0 i) (<= i (array-length self))) (array-at self (- i 1)) (error "Smalltalk: index " i " out of bounds for an Array of " (array-length self))) }
 Array = other                           { (ks-bool (equal self other)) }
 Array , other                           { (list->array (concat-list (array->list self) (ks-elements-of other))) }
+Array addFirst: x                       { (let ((n (array-length self))) (array-append self ()) (let ((i n)) (while (< 0 i) (set-array-at self i (array-at self (- i 1))) (set i (- i 1)))) (set-array-at self 0 x) x) }	"an OMeta2 repetition's value is an Array here, which grows, where OMeta2's is an OrderedCollection"
 Array at: i put: v                      { (if (and (long? i) (< 0 i) (<= i (array-length self))) (set-array-at self (- i 1) v) (error "Smalltalk: index " i " out of bounds for an Array of " (array-length self))) }
 ArrayedCollection replaceFrom: start to: stop with: source startingAt: from
                                         [ "as Squeak's primitive does, so a copy within one array moves as memmove would"
@@ -231,6 +239,7 @@ Set collect: aBlock                     { (list->array (map (lambda (x) (ks-appl
 Set size                                { (hash-count (ks-slot self 'items)) }
 Set isEmpty                             { (ks-bool (= 0 (hash-count (ks-slot self 'items)))) }
 Set asArray                             { (hash-keys (ks-slot self 'items)) }
+Set class newFrom: aCollection          [ | s | s := self new. aCollection do: [:x | s add: x]. s ]
 List asArray                            { (list->array self) }
 
 "What every sequence answers, as Squeak's SequenceableCollection does, from at: and size (an Array, a String, a Maru list
@@ -243,6 +252,7 @@ SequenceableCollection last             [ self at: self size ]
 SequenceableCollection isEmpty          [ self size = 0 ]
 SequenceableCollection notEmpty         [ self isEmpty not ]
 SequenceableCollection do: aBlock       [ 1 to: self size do: [:i | aBlock value: (self at: i)] ]
+SequenceableCollection with: other do: aBlock [ 1 to: self size do: [:i | aBlock value: (self at: i) value: (other at: i)] ]
 SequenceableCollection collect: aBlock  [ | out | out := OrderedCollection new.  self do: [:x | out add: (aBlock value: x)].  out asArray ]
 Array asArray                           [ self ]
 SequenceableCollection reduce: aBlock    [ | r | r := self first.  2 to: self size do: [:i | r := aBlock value: r value: (self at: i)].  r ]

@@ -50,20 +50,38 @@
     (array-append *ometa2-actions* `(begin ,@(<text-parser>-result p)))
     (- (array-length *ometa2-actions*) 1)))
 
+;; the code a rule's terms become calls these, not list and cons, which a rule's own bindings can shadow (primExprHd's
+;; expr:list); a Smalltalk name has no hyphen
+(define ometa2-list list)
+(define ometa2-cons cons)
 ;; a rule as ometa2.g reads it, made tpeg's: each Smalltalk expression run with the bindings the rule makes, and literals
 ;; matched as values (a tree's elements) or as characters (text)
 (define-function ometa2-names (x out)	; the names a rule binds
   (cond ((not (pair? x)) out)
 	((= 'assign-result (car x)) (ometa2-names (caddr x) (if (member? (cadr x) out) out (cons (cadr x) out))))
 	(else (let () (list-do e x (set out (ometa2-names e out))) out))))
+(define-function ometa2-ivar? (name ivars) (member? (symbol->string name) ivars))
+(define-function ometa2-apply (name args)	; self apply: name withArgs: args, the rule a method of the grammar's class
+  (catch *ometa2-fail* (lambda () (ks-send *ometa2-host* name args () *ometa2-host*))))
 (define-function ometa2-finish (x names ivars classvars text?)
   (cond ((not (pair? x)) x)
+	((and (= 'assign-result (car x)) (ometa2-ivar? (cadr x) ivars))	; x:field sets the grammar object's field, as in
+	 `(match-all (assign-result ometa2Value ,(ometa2-finish (caddr x) names ivars classvars text?))	; OMeta2, and
+		     (peek-expr (let () (ometa2-action ,(ometa2-compile (concat-strings (symbol->string (cadr x)) " := ometa2Value") ivars classvars)
+							(ometa2-list (ometa2-cons 'ometa2Value ometa2Value)))	; a match that
+				     1))))	; backtracks past it doesn't undo it
+	((and text? (= 'match-rule (car x)) (= 'apply (cadr x)))	; apply(r, args) on text, where tpeg calls by name only on
+	 `(match-all (assign-result ometa2-value	; a source: the rule r names, sent to the grammar's object
+				    (result-expr (ometa2-apply ,(ometa2-finish (caddr x) names ivars classvars text?)
+							       (ometa2-list ,@(map (lambda (a) (ometa2-finish a names ivars classvars text?)) (cdddr x))))))
+		     (peek-expr (not (= ometa2-value 'ometa2-failed)))
+		     (result-expr ometa2-value)))
 	((and (= 'result-expr (car x)) (pair? (cadr x)) (= 'smalltalk (car (cadr x))))	; an action's value, unless it failed
 	 `(match-all (assign-result ometa2-value (result-expr ,(ometa2-finish (cadr x) names ivars classvars text?)))
 		     (peek-expr (not (= ometa2-value 'ometa2-failed)))
 		     (result-expr ometa2-value)))
 	((= 'smalltalk (car x))
-	 `(ometa2-action ,(ometa2-compile (cadr x) ivars classvars) (list ,@(map (lambda (n) `(cons ',n ,n)) names))))
+	 `(ometa2-action ,(ometa2-compile (cadr x) ivars classvars) (ometa2-list ,@(map (lambda (n) `(ometa2-cons ',n ,n)) names))))
 	((= 'ometa2-char (car x)) (if text? `(match-string ,(list->string (list (cadr x)))) `(match-object ,(cadr x))))
 	((= 'ometa2-exactly (car x))	; a string is equal, not the same object, so in a tree: an element, then equal to it
 	 (if text? `(match-string ,(cadr x))
@@ -75,12 +93,14 @@
 	((= 'ometa2-foreign (car x))	; Class.rule(args): its value, unless it failed
 	 `(match-all (assign-result ometa2-value
 				    (result-expr (ometa2-foreign ',(cadr x) ',(caddr x)
-								 (list ,@(map (lambda (a) (ometa2-finish a names ivars classvars text?)) (cdddr x))))))
+								 (ometa2-list ,@(map (lambda (a) (ometa2-finish a names ivars classvars text?)) (cdddr x))))))
 		     (peek-expr (not (= ometa2-value 'ometa2-failed)))
 		     (result-expr ometa2-value)))
 	((= 'ometa2-push (car x))	; empty(x) before a term that isn't a rule: x pushed back onto a tree's input
 	 (if text? (error "OMeta2: empty(...) before " x " pushes onto text, which holds only its characters")
-	   `(peek-expr (ometa2-push-input self (list ,@(map (lambda (a) (ometa2-finish a names ivars classvars text?)) (cdr x)))))))
+	   `(peek-expr (ometa2-push-input self (ometa2-list ,@(map (lambda (a) (ometa2-finish a names ivars classvars text?)) (cdr x)))))))
+	((and text? (= 'make-span (car x)))	; < ... > on text answers the String matched, as OMeta2's does
+	 `(make-string (make-span ,(ometa2-finish (cadr x) names ivars classvars text?))))
 	((= 'quote (car x)) x)
 	((or (= 'match-zero-more (car x)) (= 'match-one-more (car x)))	; a repetition's value is a collection, an array, as OMeta2's
 	 `(match-all (assign-result ometa2-many (,(car x) ,(ometa2-finish (cadr x) names ivars classvars text?)))
@@ -89,12 +109,35 @@
 (define-function ometa2-rule (src ivars classvars text?)	; (NAME EXPRESSION PARAMETERS), or () if src isn't a rule
   (let ((p (text-parser-for-on <ometa2> src)))
     (and (text-parser-invoke-rule 'rule $rule p)
-	 (let* ((r (<text-parser>-result p)) (names (ometa2-names (cadr r) (caddr r))))
+	 (let* ((r (<text-parser>-result p))
+		(names (let ((out ())) (list-do n (ometa2-names (cadr r) (caddr r)) (or (ometa2-ivar? n ivars) (push out n))) out)))
 	   (list (car r) (ometa2-finish (cadr r) names ivars classvars text?) (caddr r))))))
 
 (define-function ometa2-push-input (p values)	; values ahead of p's input, as a call's arguments are (source-parser.l)
   (set (<source-parser>-position p) (source-parser-arguments (<source-parser>-source p) values (<source-parser>-position p)))
   1)
+;; OMeta2's own rules on text, as OMeta2 for Squeak has them, under every text grammar's rules (a character is its code).
+;; spaces is space*, so a grammar's own space (KSParser2's, with comments) is the one spaces skips
+(define-function ometa2-char-rule (name test)	; a character the test holds for, its value
+  `(,name (match-all (assign-result c (match-any)) (peek-expr ,test) (result-expr c)) ()))
+(define-function ometa2-applied (rule var)	; apply(rule) bound to var, failing if the rule does
+  `(match-all (assign-result ,var (result-expr (ometa2-apply ,rule ()))) (peek-expr (not (= ,var 'ometa2-failed)))))
+(tpeg-define '(<ometa2-text> <text-parser> ())
+  (list (ometa2-char-rule 'char 1)
+	(ometa2-char-rule 'letter '(or (and (<= 65 c) (<= c 90)) (and (<= 97 c) (<= c 122))))
+	(ometa2-char-rule 'digit '(and (<= 48 c) (<= c 57)))
+	(ometa2-char-rule 'space '(<= c 32))
+	'(spaces (match-all (assign-result xs (match-zero-more (match-rule space))) (result-expr (list->array xs))) ())
+	'(exactly (match-all (assign-result c (match-any)) (peek-expr (= c w)) (result-expr w)) (w))
+	'(seq (match-all (peek-expr (text-parser-match-string self s (string-length s))) (result-expr s)) (s))
+	'(token (match-all (match-rule spaces) (match-rule seq s)) (s))
+	'(range (match-all (assign-result c (match-any)) (peek-expr (and (<= a c) (<= c b))) (result-expr c)) (a b))
+	`(listOf (match-first (match-all ,(ometa2-applied 'rule 'x)
+					  (assign-result xs (match-zero-more (match-all (match-rule token delim) ,(ometa2-applied 'rule 'y) (result-expr y))))
+					  (result-expr (list->array (cons x xs))))
+			      (result-expr (array)))
+		 (rule delim))))
+
 (define-function ometa2-rule-method (rule text?)	; made in a function so each closes over its own rule (on eval, a loop's
   (lambda (recv args env this)				; closures share its variables)
     (if (apply (if text? text-parser-invoke-rule source-parser-invoke-args) (cons rule (cons (eval (concat-symbol '$ rule)) (cons *ometa2-parser* args))))
@@ -113,7 +156,8 @@
       (list-do m (ks-source-methods path)
 	(and (= 'instance (<ks-source-method>-side m)) (not (<ks-source-method>-tree m))
 	     (let ((r (ometa2-rule (<ks-source-method>-source m) ivars cvs text?))) (and r (push rules r)))))
-      (tpeg-define (list (ometa2-grammar-name class) (if text? '<text-parser> '<source-parser>) ()) (list-reverse! rules))
+      (set rules (list-reverse! rules))	; rules itself, not only what list-reverse! answers: the methods below need them all
+      (tpeg-define (list (ometa2-grammar-name class) (if text? '<ometa2-text> '<source-parser>) ()) rules)
       ;; and, as in OMeta2, each rule a method of its class: applied on the parser running, self apply: #r withArgs: {...}
       (list-do r rules (ks-method class (car r) (ometa2-rule-method (car r) text?))))))
 

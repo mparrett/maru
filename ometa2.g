@@ -20,7 +20,8 @@ name		= (letter idchar*) @ $:s					-> (string->symbol s) ;
 stchunk		= "'" ("''" | !"'" .)* "'" | "\"" (!"\"" .)* "\"" | "$" . | "[" stchunk* "]" | "(" stchunk* ")" | "{" stchunk* "}"
 		| ![\]\)\}] . ;
 stbody		= stchunk* @ $:s						-> s ;
-stargs		= _ (!"," !")" stchunk)* @ $:a (_ "," _ (!"," !")" stchunk)* @ $)*:as	-> (cons a as) ;
+argsep		= "," | "." blank ;							# KSWorld writes rule(a. b), Smalltalk's statements
+stargs		= _ (!argsep !")" stchunk)* @ $:a (_ argsep _ (!argsep !")" stchunk)* @ $)*:as	-> (cons a as) ;
 action		= "[" stbody:s "]"						-> `(smalltalk ,s) ;
 
 rule		= _ name:n (_ ":" name)*:ps _ "=" choice:c _ !.			-> `(,n ,c ,ps) ;

@@ -35,6 +35,14 @@
 				     (else (cdr m))))
 		   rest)))
 (define-function squeak-assign (v e) `(assign ,v ,e))
+;; a number's text as Squeak's asNumber reads it: 12e0 is the Integer 12, and a decimal point or a negative exponent a
+;; Float (Squeak gives a Fraction for 12e-1)
+(define-function ks-as-number (s)
+  (let ((e (let ((k ())) (for (i 0 (string-length s)) (and (not k) (member? (string-at s i) '(101 69)) (set k i))) k))
+	(dot (let ((d ())) (for (i 0 (string-length s)) (and (= 46 (string-at s i)) (set d 1))) d)))
+    (if (or dot (not e)) (if dot (string->double s) (string->long s))
+      (let ((m (string->long (string-copy s 0 e))) (x (string->long (string-copy s (+ e 1) (- (- (string-length s) e) 1)))))
+	(if (< x 0) (string->double s) (let () (for (i 0 x) (set m (* m 10))) m))))))
 (define-function squeak-number (s)	; 12, -3, 2.5, 1e10, 16rFF
   (let ((r (let ((i 0) (f ())) (for (k 0 (string-length s)) (and (= ?r (string-at s k)) (set f k))) f)))
     (if r
